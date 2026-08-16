@@ -1,0 +1,158 @@
+name: Build ThemeTweak dylib
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:   # cho phép chạy thủ công
+
+jobs:
+  build:
+    runs-on: macos-latest   # cần macOS để có Xcode & SDK iOS
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Theos
+        run: |
+          git clone --depth=1 https://github.com/theos/theos.git $HOME/theos
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          echo "$HOME/theos/bin" >> $GITHUB_PATH
+          $HOME/theos/bin/install-sdk
+
+      - name: Create project files
+        run: |
+          mkdir -p ThemeTweak
+          cd ThemeTweak
+
+          # ---- Makefile ----
+          cat > Makefile << 'EOF'
+          ARCHS = arm64 arm64e
+          TARGET = iphone:clang:latest:15.0
+          INSTALL_TARGET_PROCESSES = SpringBoard
+          include $(THEOS)/makefiles/common.mk
+          TWEAK_NAME = ThemeTweak
+          ThemeTweak_FILES = Tweak.xm
+          ThemeTweak_CFLAGS = -fobjc-arc
+          include $(THEOS_MAKE_PATH)/tweak.mk
+          EOF
+
+          # ---- control ----
+          cat > control << 'EOF'
+          Package: com.yourname.themetweak
+          Name: ThemeTweak
+          Version: 1.0
+          Architecture: iphoneos-arm
+          Description: Bộ 3 theme cho ứng dụng (Liquid Glass, Claude AI, UI)
+          Maintainer: Your Name
+          Author: Your Name
+          Section: Tweaks
+          Depends: mobilesubstrate (>= 0.9.5000)
+          EOF
+
+          # ---- Tweak.xm (code C/Objective-C) ----
+          cat > Tweak.xm << 'EOF'
+          #import <UIKit/UIKit.h>
+          #import <objc/runtime.h>
+
+          typedef NS_ENUM(NSInteger, ThemeType) {
+              ThemeTypeLiquidGlass = 0,
+              ThemeTypeClaudeAI,
+              ThemeTypeUI
+          };
+
+          @interface ThemeManager : NSObject
+          + (instancetype)sharedManager;
+          @property (nonatomic, assign) ThemeType currentTheme;
+          - (void)applyTheme:(ThemeType)theme;
+          @end
+
+          @implementation ThemeManager
+          + (instancetype)sharedManager {
+              static ThemeManager *manager = nil;
+              static dispatch_once_t onceToken;
+              dispatch_once(&onceToken, ^{
+                  manager = [[self alloc] init];
+                  manager.currentTheme = ThemeTypeLiquidGlass;
+              });
+              return manager;
+          }
+          - (void)applyTheme:(ThemeType)theme {
+              self.currentTheme = theme;
+              [[NSNotificationCenter defaultCenter] postNotificationName:@"ThemeChangedNotification" object:nil];
+          }
+          @end
+
+          %hook UIViewController
+
+          - (void)viewDidLoad {
+              %orig;
+              UIButton *themeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+              [themeButton setTitle:@"Theme" forState:UIControlStateNormal];
+              [themeButton addTarget:self action:@selector(showThemePicker) forControlEvents:UIControlEventTouchUpInside];
+              themeButton.frame = CGRectMake(20, 100, 100, 40);
+              [self.view addSubview:themeButton];
+          }
+
+          %new
+          - (void)showThemePicker {
+              UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Chọn Theme"
+                                                                             message:@"Bạn muốn sử dụng theme nào?"
+                                                                      preferredStyle:UIAlertControllerStyleActionSheet];
+
+              UIAlertAction *glass = [UIAlertAction actionWithTitle:@"Liquid Glass" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+                  [[ThemeManager sharedManager] applyTheme:ThemeTypeLiquidGlass];
+                  [self applyCurrentTheme];
+              }];
+              UIAlertAction *claude = [UIAlertAction actionWithTitle:@"Claude AI" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+                  [[ThemeManager sharedManager] applyTheme:ThemeTypeClaudeAI];
+                  [self applyCurrentTheme];
+              }];
+              UIAlertAction *ui = [UIAlertAction actionWithTitle:@"UI" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+                  [[ThemeManager sharedManager] applyTheme:ThemeTypeUI];
+                  [self applyCurrentTheme];
+              }];
+              UIAlertAction *cancel = [UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil];
+
+              [alert addAction:glass];
+              [alert addAction:claude];
+              [alert addAction:ui];
+              [alert addAction:cancel];
+
+              [self presentViewController:alert animated:YES completion:nil];
+          }
+
+          %new
+          - (void)applyCurrentTheme {
+              ThemeType theme = [ThemeManager sharedManager].currentTheme;
+              switch (theme) {
+                  case ThemeTypeLiquidGlass:
+                      self.view.backgroundColor = [UIColor colorWithWhite:0.9 alpha:0.6];
+                      break;
+                  case ThemeTypeClaudeAI:
+                      self.view.backgroundColor = [UIColor colorWithRed:0.1 green:0.1 blue:0.2 alpha:1.0];
+                      break;
+                  case ThemeTypeUI:
+                      self.view.backgroundColor = [UIColor systemBackgroundColor];
+                      break;
+              }
+          }
+
+          %end
+
+          %ctor {
+              [[ThemeManager sharedManager] applyTheme:ThemeTypeLiquidGlass];
+          }
+          EOF
+
+          cd ..
+
+      - name: Build with Theos
+        run: |
+          cd ThemeTweak
+          make package
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThemeTweak.deb
+          path: ThemeTweak/packages/*.deb
