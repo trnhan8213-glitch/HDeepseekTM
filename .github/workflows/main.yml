@@ -3,28 +3,33 @@ name: Build ThemeTweak dylib
 on:
   push:
     branches: [ main ]
-  workflow_dispatch:   # cho phép chạy thủ công
+  workflow_dispatch:
 
 jobs:
   build:
-    runs-on: macos-latest   # cần macOS để có Xcode & SDK iOS
+    runs-on: macos-13                    # macOS Intel – hỗ trợ Xcode 14 tốt nhất
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '14.3.1'        # Hoặc '15.0' nếu muốn
 
       - name: Install Theos
         run: |
           git clone --depth=1 https://github.com/theos/theos.git $HOME/theos
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
           echo "$HOME/theos/bin" >> $GITHUB_PATH
-          $HOME/theos/bin/install-sdk
+          sudo xcode-select --switch /Applications/Xcode.app   # Đảm bảo SDK được nhận diện
 
       - name: Create project files
         run: |
           mkdir -p ThemeTweak
           cd ThemeTweak
 
-          # ---- Makefile ----
+          # Makefile
           cat > Makefile << 'EOF'
           ARCHS = arm64 arm64e
           TARGET = iphone:clang:latest:15.0
@@ -36,20 +41,20 @@ jobs:
           include $(THEOS_MAKE_PATH)/tweak.mk
           EOF
 
-          # ---- control ----
+          # control
           cat > control << 'EOF'
           Package: com.yourname.themetweak
           Name: ThemeTweak
           Version: 1.0
           Architecture: iphoneos-arm
-          Description: Bộ 3 theme cho ứng dụng (Liquid Glass, Claude AI, UI)
+          Description: Bộ 3 theme (Liquid Glass, Claude AI, UI)
           Maintainer: Your Name
           Author: Your Name
           Section: Tweaks
           Depends: mobilesubstrate (>= 0.9.5000)
           EOF
 
-          # ---- Tweak.xm (code C/Objective-C) ----
+          # Tweak.xm – code chính
           cat > Tweak.xm << 'EOF'
           #import <UIKit/UIKit.h>
           #import <objc/runtime.h>
